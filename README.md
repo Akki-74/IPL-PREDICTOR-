@@ -27,7 +27,7 @@
 - [Usage](#usage)
 - [Project Structure](#project-structure)
 - [Technical Deep Dive](#technical-deep-dive)
-- [Limitations and Future Work](#limitations-and-future-work)
+- [Limitations](#limitations)
 - [License](#license)
 
 ---
@@ -273,9 +273,40 @@ git clone https://github.com/Akki-74/IPL-PREDICTOR-.git
 cd IPL-PREDICTOR-
 ```
 
-### Step 2: Install Dependencies
+### Step 2: Create and Activate a Python Virtual Environment
+
+Creating an isolated virtual environment avoids dependency conflicts with other Python projects (`.venv/` is already excluded in `.gitignore`).
+
+**Create the virtual environment:**
 
 ```bash
+python -m venv .venv
+```
+
+**Activate it:**
+
+- **Windows (PowerShell):**
+  ```powershell
+  .venv\Scripts\Activate.ps1
+  ```
+  *(If PowerShell blocks script execution, run `Set-ExecutionPolicy -ExecutionPolicy RemoteSigned -Scope CurrentUser` once first.)*
+
+- **Windows (Command Prompt / CMD):**
+  ```cmd
+  .venv\Scripts\activate.bat
+  ```
+
+- **macOS / Linux:**
+  ```bash
+  source .venv/bin/activate
+  ```
+
+Once activated, your terminal prompt will show `(.venv)` at the beginning.
+
+### Step 3: Install Dependencies
+
+```bash
+pip install --upgrade pip
 pip install -r requirements.txt
 ```
 
@@ -297,7 +328,7 @@ pip install -r requirements.txt
 
 </details>
 
-### Step 3: Train the Models (Optional)
+### Step 4: Train the Models (Optional)
 
 Pre-trained model files (`best_pipeline.joblib`, `winner_pipeline.joblib`) and `model_results.json` are included. To retrain from scratch:
 
@@ -305,7 +336,7 @@ Pre-trained model files (`best_pipeline.joblib`, `winner_pipeline.joblib`) and `
 python ipl.py
 ```
 
-### Step 4: Launch the Application
+### Step 5: Launch the Application
 
 ```bash
 streamlit run app_streamlit_full.py
@@ -380,9 +411,7 @@ In `IPL_2008-2024.csv`, `team1` represented the home team in 2008-2017 (~50% bat
 
 ---
 
-## Limitations and Future Work
-
-### Current Limitations
+## Limitations
 
 | Limitation | Description |
 |:-----------|:------------|
@@ -390,12 +419,6 @@ In `IPL_2008-2024.csv`, `team1` represented the home team in 2008-2017 (~50% bat
 | **No ball-by-ball state** | Pre-match prediction only; powerplay/death-over matchups are not modeled |
 | **Scoring era shift** | 2023-2024 average target runs rose +24.4 runs above 2008-2022, limiting pre-2023 R² |
 | **Match-outcome ceiling** | Pre-match team/venue stats alone achieve ~54% accuracy, comparable to prior win-ratio heuristics |
-
-### Potential Enhancements
-
-- [ ] **Rolling recent form (last N matches) & venue-era weighting** to adapt faster to rule changes
-- [ ] **Player / auction ELO ratings** derived from ball-by-ball Cricsheet data
-- [ ] **FastAPI / Docker deployment** for containerized serving
 
 ---
 
