@@ -1,313 +1,340 @@
-import pandas as pd
-import numpy as np
-from sklearn.model_selection import train_test_split, cross_val_score
-from sklearn.preprocessing import StandardScaler, OneHotEncoder
-from sklearn.compose import ColumnTransformer
-from sklearn.pipeline import Pipeline
-from sklearn.ensemble import RandomForestRegressor, GradientBoostingRegressor
-from sklearn.metrics import mean_absolute_error, mean_squared_error, r2_score
-from sklearn.multioutput import MultiOutputRegressor
-import xgboost as xgb
-
-# Load the data
-data = pd.read_csv("IPL_2008-2024.csv")
-
-# Initial data exploration
-print("Dataset shape:", data.shape)
-print("\nColumns:", data.columns.tolist())
-
-# Convert date to datetime
-data['date'] = pd.to_datetime(data['date'])
-data['year'] = data['date'].dt.year
-data['month'] = data['date'].dt.month
-
-# Filter relevant data - keep only completed matches with target_runs
-data = data[data["super_over"] == 'N']
-
-# Preprocess result_margin and create formatted result
-data['result_margin_numeric'] = pd.to_numeric(data['result_margin'], errors='coerce')
-
-# Create a new column that formats the result in a more intuitive way
-def format_result(row):
-    if pd.isna(row['result_margin_numeric']):
-        return "Unknown"
-    
-    if row['result'] == 'runs':
-        return f"Won by {int(row['result_margin_numeric'])} runs"
-    elif row['result'] == 'wickets':
-        # We don't have balls left in the data, but we can calculate an estimate based on wickets
-        # 1 wicket typically means around 6 balls left in T20 cricket (rough estimate)
-        approx_balls_left = int(row['result_margin_numeric'] * 6)
-        return f"Won by {int(row['result_margin_numeric'])} wickets (~{approx_balls_left} balls left)"
-    else:
-        return str(row['result'])
-
-data['formatted_result'] = data.apply(format_result, axis=1)
-
-# Drop rows with missing target_runs or result_margin
-data = data.dropna(subset=['target_runs', 'result_margin_numeric'])
-
-print("\nFiltered dataset shape:", data.shape)
-print("\nTarget runs statistics:")
-print(data['target_runs'].describe())
-print("\nResult margin statistics:")
-print(data['result_margin_numeric'].describe())
-
-# Feature engineering
-# Compute team strength based on win ratio
-team_stats = {}
-for team in set(data['team1'].unique()) | set(data['team2'].unique()):
-    matches_won = len(data[data['winner'] == team])
-    matches_played_team1 = len(data[data['team1'] == team])
-    matches_played_team2 = len(data[data['team2'] == team])
-    total_matches = matches_played_team1 + matches_played_team2
-    if total_matches > 0:
-        win_ratio = matches_won / total_matches
-    else:
-        win_ratio = 0
-    team_stats[team] = {'win_ratio': win_ratio}
-
-# Add team stats to the dataframe
-data['team1_win_ratio'] = data['team1'].map(lambda x: team_stats.get(x, {}).get('win_ratio', 0))
-data['team2_win_ratio'] = data['team2'].map(lambda x: team_stats.get(x, {}).get('win_ratio', 0))
-
-# Home advantage feature
-data['team1_is_home'] = data.apply(lambda row: 1 if row['venue'].lower().find(row['team1'].lower().split()[0]) != -1 else 0, axis=1)
-data['team2_is_home'] = data.apply(lambda row: 1 if row['venue'].lower().find(row['team2'].lower().split()[0]) != -1 else 0, axis=1)
-
-# Toss advantage
-data['toss_advantage'] = data.apply(lambda row: 1 if row['toss_winner'] == row['winner'] else 0, axis=1)
-
-# Extract more features from the dataset
-categorical_features = ['city', 'match_type', 'team1', 'team2', 'toss_winner', 'toss_decision', 'venue']
-numerical_features = ['season', 'year', 'month', 'team1_win_ratio', 'team2_win_ratio', 
-                      'team1_is_home', 'team2_is_home', 'toss_advantage']
-
-# Select features and target
-X = data[categorical_features + numerical_features]
-y = data[['target_runs', 'result_margin_numeric']]
-
-# Split the data
-X_train, X_test, y_train, y_test = train_test_split(X, y, test_size=0.2, random_state=42)
-
-# Create preprocessing pipeline
-preprocessor = ColumnTransformer([
-    ('cat', OneHotEncoder(handle_unknown='ignore', sparse_output=False), categorical_features),
-    ('num', StandardScaler(), numerical_features)
-])
-
-# Create and compare different models
-models = {
-    'XGBoost': MultiOutputRegressor(
-        xgb.XGBRegressor(n_estimators=200, max_depth=7, learning_rate=0.05, random_state=42)
-    ),
-    'RandomForest': MultiOutputRegressor(
-        RandomForestRegressor(n_estimators=200, max_depth=15, random_state=42)
-    ),
-    'GradientBoosting': MultiOutputRegressor(
-        GradientBoostingRegressor(n_estimators=200, max_depth=7, learning_rate=0.05, random_state=42)
-    )
-}
-
-# Define pipelines
-pipelines = {name: Pipeline([
-    ('preprocessor', preprocessor),
-    ('model', model)
-]) for name, model in models.items()}
-
-# Train and evaluate models
-results = {}
-for name, pipeline in pipelines.items():
-    print(f"\nTraining {name}...")
-    pipeline.fit(X_train, y_train)
-    
-    # Make predictions
-    y_pred = pipeline.predict(X_test)
-    
-    # Calculate metrics for each target
-    metrics = {
-        'target_runs': {
-            'MAE': mean_absolute_error(y_test['target_runs'], y_pred[:, 0]),
-            'MSE': mean_squared_error(y_test['target_runs'], y_pred[:, 0]),
-            'R²': r2_score(y_test['target_runs'], y_pred[:, 0])
-        },
-        'result_margin': {
-            'MAE': mean_absolute_error(y_test['result_margin_numeric'], y_pred[:, 1]),
-            'MSE': mean_squared_error(y_test['result_margin_numeric'], y_pred[:, 1]),
-            'R²': r2_score(y_test['result_margin_numeric'], y_pred[:, 1])
-        },
-        'overall': {
-            'MAE': (mean_absolute_error(y_test['target_runs'], y_pred[:, 0]) + 
-                    mean_absolute_error(y_test['result_margin_numeric'], y_pred[:, 1])) / 2,
-            'MSE': (mean_squared_error(y_test['target_runs'], y_pred[:, 0]) + 
-                   mean_squared_error(y_test['result_margin_numeric'], y_pred[:, 1])) / 2,
-            'R²': (r2_score(y_test['target_runs'], y_pred[:, 0]) + 
-                  r2_score(y_test['result_margin_numeric'], y_pred[:, 1])) / 2
-        }
-    }
-    
-    results[name] = metrics
-    
-    print(f"{name} - Target Runs - MAE: {metrics['target_runs']['MAE']:.2f}, MSE: {metrics['target_runs']['MSE']:.2f}, R²: {metrics['target_runs']['R²']:.4f}")
-    print(f"{name} - Result Margin - MAE: {metrics['result_margin']['MAE']:.2f}, MSE: {metrics['result_margin']['MSE']:.2f}, R²: {metrics['result_margin']['R²']:.4f}")
-    print(f"{name} - Overall Average - MAE: {metrics['overall']['MAE']:.2f}, MSE: {metrics['overall']['MSE']:.2f}, R²: {metrics['overall']['R²']:.4f}")
-
-# Find the best model based on overall R²
-best_model_name = max(results, key=lambda k: results[k]['overall']['R²'])
-best_pipeline = pipelines[best_model_name]
-
-print(f"\nBest model: {best_model_name}")
-print(f"Target Runs - R²: {results[best_model_name]['target_runs']['R²']:.4f}")
-print(f"Result Margin - R²: {results[best_model_name]['result_margin']['R²']:.4f}")
-print(f"Overall Average - R²: {results[best_model_name]['overall']['R²']:.4f}")
-
-# Add a winner prediction model
-print("\nTraining winner prediction model...")
-# Create a new target variable for the winner
-data['winner_is_team1'] = (data['winner'] == data['team1']).astype(int)
-
-# For winner prediction, use a binary classification model
-from sklearn.ensemble import RandomForestClassifier
-from sklearn.metrics import accuracy_score, precision_score, recall_score, f1_score
-
-# Features remain the same, target is winner_is_team1
-X_winner = X
-y_winner = data['winner_is_team1']
-
-# Split the data
-X_train_winner, X_test_winner, y_train_winner, y_test_winner = train_test_split(X_winner, y_winner, test_size=0.2, random_state=42)
-
-# Create winner prediction pipeline
-winner_pipeline = Pipeline([
-    ('preprocessor', preprocessor),
-    ('model', RandomForestClassifier(n_estimators=200, max_depth=15, random_state=42))
-])
-
-# Train winner model
-winner_pipeline.fit(X_train_winner, y_train_winner)
-
-# Evaluate winner model
-y_pred_winner = winner_pipeline.predict(X_test_winner)
-winner_accuracy = accuracy_score(y_test_winner, y_pred_winner)
-winner_precision = precision_score(y_test_winner, y_pred_winner)
-winner_recall = recall_score(y_test_winner, y_pred_winner)
-winner_f1 = f1_score(y_test_winner, y_pred_winner)
-
-print(f"Winner Prediction - Accuracy: {winner_accuracy:.4f}, Precision: {winner_precision:.4f}, Recall: {winner_recall:.4f}, F1: {winner_f1:.4f}")
-
-# Create a prediction function for new matches
-def predict_match_outcome(match_data):
-    """
-    Predict target runs, result margin, and match winner for a new match
-    
-    Parameters:
-    match_data (dict): Dictionary containing match information
-    
-    Returns:
-    dict: Predicted target runs, result margin, and winner with formatted description
-    """
-    # Create a dataframe with the match data
-    match_df = pd.DataFrame([match_data])
-    
-    # Make prediction for target and margin
-    predictions = best_pipeline.predict(match_df)[0]
-    predicted_runs = predictions[0]
-    predicted_margin = predictions[1]
-    
-    # Predict winner (1 for team1, 0 for team2)
-    win_prob = winner_pipeline.predict_proba(match_df)[0]
-    predicted_winner_is_team1 = winner_pipeline.predict(match_df)[0]
-    team1_win_probability = win_prob[1]
-    team2_win_probability = win_prob[0]
-    
-    # Determine predicted winner
-    team1 = match_data['team1']
-    team2 = match_data['team2']
-    predicted_winner = team1 if predicted_winner_is_team1 == 1 else team2
-    
-    # Format the result margin prediction
-    if match_data.get('toss_decision') == 'bat':
-        formatted_margin = f"{predicted_winner} predicted to win by {abs(int(predicted_margin))} runs"
-    else:
-        # If team chose to field, then the margin would be in wickets
-        wickets = min(max(int(abs(predicted_margin)), 1), 10)  # Ensure it's between 1 and 10
-        approx_balls_left = wickets * 6  # Rough estimation
-        formatted_margin = f"{predicted_winner} predicted to win by {wickets} wickets (~{approx_balls_left} balls left)"
-    
-    return {
-        'predicted_target': int(predicted_runs),
-        'predicted_margin': predicted_margin,
-        'predicted_winner': predicted_winner,
-        'team1_win_probability': f"{team1_win_probability:.2%}",
-        'team2_win_probability': f"{team2_win_probability:.2%}",
-        'formatted_prediction': f"Predicted target score: {int(predicted_runs)} runs. {formatted_margin} (Win probability: {team1_win_probability:.1%} for {team1}, {team2_win_probability:.1%} for {team2})"
-    }
-
-# Example usage with multiple team matchups
-example_matches = [
-    {
-        'city': 'Mumbai',
-        'match_type': 'League',
-        'team1': 'Mumbai Indians',
-        'team2': 'Chennai Super Kings',
-        'toss_winner': 'Mumbai Indians',
-        'toss_decision': 'bat',
-        'venue': 'Wankhede Stadium',
-        'season': 2024,
-        'year': 2024,
-        'month': 4,
-        'team1_win_ratio': team_stats.get('Mumbai Indians', {}).get('win_ratio', 0),
-        'team2_win_ratio': team_stats.get('Chennai Super Kings', {}).get('win_ratio', 0),
-        'team1_is_home': 1,
-        'team2_is_home': 0,
-        'toss_advantage': 0
-    },
-    {
-        'city': 'Bangalore',
-        'match_type': 'League',
-        'team1': 'Royal Challengers Bangalore',
-        'team2': 'Kolkata Knight Riders',
-        'toss_winner': 'Kolkata Knight Riders',
-        'toss_decision': 'field',
-        'venue': 'M Chinnaswamy Stadium',
-        'season': 2024,
-        'year': 2024,
-        'month': 4,
-        'team1_win_ratio': team_stats.get('Royal Challengers Bangalore', {}).get('win_ratio', 0),
-        'team2_win_ratio': team_stats.get('Kolkata Knight Riders', {}).get('win_ratio', 0),
-        'team1_is_home': 1,
-        'team2_is_home': 0,
-        'toss_advantage': 0
-    },
-    {
-        'city': 'Delhi',
-        'match_type': 'Playoff',
-        'team1': 'Delhi Capitals',
-        'team2': 'Rajasthan Royals',
-        'toss_winner': 'Delhi Capitals',
-        'toss_decision': 'bat',
-        'venue': 'Arun Jaitley Stadium',
-        'season': 2024,
-        'year': 2024,
-        'month': 5,
-        'team1_win_ratio': team_stats.get('Delhi Capitals', {}).get('win_ratio', 0),
-        'team2_win_ratio': team_stats.get('Rajasthan Royals', {}).get('win_ratio', 0),
-        'team1_is_home': 1,
-        'team2_is_home': 0,
-        'toss_advantage': 0
-    }
-]
-
-print("\nExample predictions:")
-for i, match in enumerate(example_matches, 1):
-    prediction = predict_match_outcome(match)
-    print(f"\nMatch {i}: {match['team1']} vs {match['team2']} at {match['venue']}")
-    print(prediction['formatted_prediction'])
-    print(f"Winner prediction: {prediction['predicted_winner']} (Probability: {prediction['team1_win_probability']} for {match['team1']}, {prediction['team2_win_probability']} for {match['team2']})")
-
+import json
 import joblib
+import numpy as np
+import pandas as pd
+import xgboost as xgb
+from sklearn.compose import ColumnTransformer
+from sklearn.ensemble import (
+    GradientBoostingClassifier,
+    GradientBoostingRegressor,
+    RandomForestClassifier,
+    RandomForestRegressor,
+)
+from sklearn.linear_model import LogisticRegression, Ridge
+from sklearn.metrics import (
+    accuracy_score,
+    classification_report,
+    f1_score,
+    log_loss,
+    mean_absolute_error,
+    mean_squared_error,
+    precision_score,
+    r2_score,
+    recall_score,
+)
+from sklearn.model_selection import TimeSeriesSplit, cross_val_score
+from sklearn.pipeline import Pipeline
+from sklearn.preprocessing import OneHotEncoder, StandardScaler
 
-joblib.dump(best_pipeline, "best_pipeline.joblib")
-joblib.dump(winner_pipeline, "winner_pipeline.joblib")
+from ipl_utils import (
+    CLASSIFIER_CAT_COLS,
+    CLASSIFIER_NUM_COLS,
+    DEFAULT_CSV_PATH,
+    MODEL_BP_PATH,
+    MODEL_RESULTS_PATH,
+    MODEL_WP_PATH,
+    REGRESSION_CAT_COLS,
+    REGRESSION_NUM_COLS,
+    build_causal_dataset,
+    build_match_row,
+    compute_inference_context,
+    extract_feature_importances,
+    predict_target_runs,
+)
 
-print("\nSaved trained models as best_pipeline.joblib and winner_pipeline.joblib")
+
+def make_preprocessor(cat_cols, num_cols):
+    return ColumnTransformer(
+        [
+            ("cat", OneHotEncoder(handle_unknown="ignore", sparse_output=False), cat_cols),
+            ("num", StandardScaler(), num_cols),
+        ]
+    )
+
+
+def symmetrize_winner_data(df):
+    """Duplicate training rows with (team1, team2) swapped to remove CSV listing-order bias."""
+    swapped = df.copy()
+    swapped["team1"], swapped["team2"] = df["team2"], df["team1"]
+    swapped["team1_win_ratio"], swapped["team2_win_ratio"] = df["team2_win_ratio"], df["team1_win_ratio"]
+    swapped["team1_is_home"], swapped["team2_is_home"] = df["team2_is_home"], df["team1_is_home"]
+    swapped["win_ratio_diff"] = -df["win_ratio_diff"]
+    combined = pd.concat([df, swapped], ignore_index=True)
+    y = (combined["winner"] == combined["team1"]).astype(int)
+    return combined, y
+
+
+def predict_match_outcome(best_pipeline, winner_pipeline, match_data):
+    """Predict target score and match winner probabilities for a single pre-match dictionary."""
+    match_df = pd.DataFrame([match_data])
+    predicted_runs = float(predict_target_runs(best_pipeline, match_df)[0])
+    win_prob = winner_pipeline.predict_proba(match_df)[0]
+    predicted_winner_is_team1 = int(winner_pipeline.predict(match_df)[0])
+
+    team1 = match_data["team1"]
+    team2 = match_data["team2"]
+    predicted_winner = team1 if predicted_winner_is_team1 == 1 else team2
+
+    return {
+        "predicted_target": int(round(predicted_runs)),
+        "predicted_winner": predicted_winner,
+        "team1_win_probability": f"{win_prob[1]:.1%}",
+        "team2_win_probability": f"{win_prob[0]:.1%}",
+        "formatted_prediction": (
+            f"Predicted target score: {int(round(predicted_runs))} runs. "
+            f"Predicted winner: {predicted_winner} "
+            f"(Win probability: {win_prob[1]:.1%} for {team1}, {win_prob[0]:.1%} for {team2})"
+        ),
+    }
+
+
+def main():
+    raw_df = pd.read_csv(DEFAULT_CSV_PATH)
+    print("Raw dataset shape:", raw_df.shape)
+
+    # Build strictly causal features (removes toss_advantage and future-match win-ratio leaks)
+    data = build_causal_dataset(raw_df)
+    data = data[data["super_over"] == "N"].copy()
+    data = data.dropna(subset=["target_runs", "winner"]).copy()
+
+    # Time-ordered split: Train on 2008-2022, evaluate on held-out 2023-2024
+    train_df = data[data["season"] <= 2022].reset_index(drop=True)
+    test_df = data[data["season"] >= 2023].reset_index(drop=True)
+    print(f"\nFiltered matches (super_over == 'N', valid target & winner): {len(data)}")
+    print(f"Time-ordered split -> Train (2008-2022): {len(train_df)} | Test (2023-2024): {len(test_df)}")
+    print(f"Mean target_runs -> Train: {train_df['target_runs'].mean():.2f} | Test: {test_df['target_runs'].mean():.2f}")
+
+    tscv = TimeSeriesSplit(n_splits=5)
+
+    # ------------------------------------------------------------------
+    # 1. Target Runs Regression (single-output; mixed runs/wickets margin head dropped)
+    # ------------------------------------------------------------------
+    print("\n=== Target Runs Regression (TimeSeriesSplit CV on 2008-2022 -> Test 2023-2024) ===")
+    X_reg_train = train_df[REGRESSION_CAT_COLS + REGRESSION_NUM_COLS]
+    y_reg_train = train_df["target_runs"].astype(float)
+    X_reg_test = test_df[REGRESSION_CAT_COLS + REGRESSION_NUM_COLS]
+    y_reg_test = test_df["target_runs"].astype(float)
+
+    reg_factories = {
+        "Ridge": lambda: Ridge(alpha=100.0),
+        "XGBoost": lambda: xgb.XGBRegressor(
+            n_estimators=200, max_depth=4, learning_rate=0.03, subsample=0.8, random_state=42
+        ),
+        "RandomForest": lambda: RandomForestRegressor(
+            n_estimators=200, max_depth=10, min_samples_leaf=5, random_state=42
+        ),
+        "GradientBoosting": lambda: GradientBoostingRegressor(
+            n_estimators=200, max_depth=3, learning_rate=0.03, random_state=42
+        ),
+    }
+
+    reg_results = {}
+    reg_pipelines = {}
+    for name, make_model in reg_factories.items():
+        pipe = Pipeline([
+            ("preprocessor", make_preprocessor(REGRESSION_CAT_COLS, REGRESSION_NUM_COLS)),
+            ("model", make_model()),
+        ])
+        cv_r2 = float(cross_val_score(pipe, X_reg_train, y_reg_train, cv=tscv, scoring="r2").mean())
+        cv_mae = float(-cross_val_score(pipe, X_reg_train, y_reg_train, cv=tscv, scoring="neg_mean_absolute_error").mean())
+        pipe.fit(X_reg_train, y_reg_train)
+        y_pred = pipe.predict(X_reg_test)
+        test_r2 = float(r2_score(y_reg_test, y_pred))
+        test_mae = float(mean_absolute_error(y_reg_test, y_pred))
+        test_mse = float(mean_squared_error(y_reg_test, y_pred))
+        reg_results[name] = {
+            "cv_r2": cv_r2,
+            "cv_mae": cv_mae,
+            "test_r2": test_r2,
+            "test_mae": test_mae,
+            "test_mse": test_mse,
+        }
+        reg_pipelines[name] = pipe
+        print(
+            f"  {name:16s} | CV R2: {cv_r2:.4f}, CV MAE: {cv_mae:.2f} | "
+            f"Test R2: {test_r2:.4f}, Test MAE: {test_mae:.2f}"
+        )
+
+    baseline_target_pred = np.full(len(y_reg_test), float(y_reg_train.mean()))
+    baseline_target_r2 = float(r2_score(y_reg_test, baseline_target_pred))
+    baseline_target_mae = float(mean_absolute_error(y_reg_test, baseline_target_pred))
+    print(
+        f"  {'TrainMeanBase':16s} | Train Mean={y_reg_train.mean():.2f} | "
+        f"Test R2: {baseline_target_r2:.4f}, Test MAE: {baseline_target_mae:.2f}"
+    )
+
+    best_reg_name = max(reg_results, key=lambda k: reg_results[k]["cv_r2"])
+    best_pipeline = reg_pipelines[best_reg_name]
+    print(
+        f"\nSelected Regression Model (by 2008-2022 CV R2): {best_reg_name} "
+        f"(Test R2={reg_results[best_reg_name]['test_r2']:.4f}, "
+        f"Test MAE={reg_results[best_reg_name]['test_mae']:.2f})"
+    )
+
+    # ------------------------------------------------------------------
+    # 2. Winner Classification (symmetrized training pairs, CV-selected)
+    # ------------------------------------------------------------------
+    print("\n=== Winner Classification (TimeSeriesSplit CV on 2008-2022 -> Test 2023-2024) ===")
+    X_clf_test = test_df[CLASSIFIER_CAT_COLS + CLASSIFIER_NUM_COLS]
+    y_clf_test = (test_df["winner"] == test_df["team1"]).astype(int)
+
+    clf_factories = {
+        "GradientBoostingClassifier": lambda: GradientBoostingClassifier(
+            n_estimators=100, max_depth=2, learning_rate=0.05, random_state=42
+        ),
+        "XGBClassifier": lambda: xgb.XGBClassifier(
+            n_estimators=100, max_depth=2, learning_rate=0.05, random_state=42, eval_metric="logloss"
+        ),
+        "RandomForestClassifier": lambda: RandomForestClassifier(
+            n_estimators=200, max_depth=6, min_samples_leaf=10, random_state=42
+        ),
+        "LogisticRegression": lambda: LogisticRegression(C=0.2, max_iter=1000, random_state=42),
+    }
+
+    clf_results = {}
+    clf_pipelines = {}
+    for name, make_model in clf_factories.items():
+        fold_accs, fold_losses = [], []
+        for tr_idx, val_idx in tscv.split(train_df):
+            df_tr_sym, y_tr_sym = symmetrize_winner_data(train_df.iloc[tr_idx])
+            df_val = train_df.iloc[val_idx]
+            y_val = (df_val["winner"] == df_val["team1"]).astype(int)
+            fold_pipe = Pipeline([
+                ("preprocessor", make_preprocessor(CLASSIFIER_CAT_COLS, CLASSIFIER_NUM_COLS)),
+                ("model", make_model()),
+            ])
+            fold_pipe.fit(df_tr_sym[CLASSIFIER_CAT_COLS + CLASSIFIER_NUM_COLS], y_tr_sym)
+            fold_accs.append(accuracy_score(y_val, fold_pipe.predict(df_val[CLASSIFIER_CAT_COLS + CLASSIFIER_NUM_COLS])))
+            fold_losses.append(log_loss(y_val, fold_pipe.predict_proba(df_val[CLASSIFIER_CAT_COLS + CLASSIFIER_NUM_COLS])))
+
+        df_full_sym, y_full_sym = symmetrize_winner_data(train_df)
+        pipe = Pipeline([
+            ("preprocessor", make_preprocessor(CLASSIFIER_CAT_COLS, CLASSIFIER_NUM_COLS)),
+            ("model", make_model()),
+        ])
+        pipe.fit(df_full_sym[CLASSIFIER_CAT_COLS + CLASSIFIER_NUM_COLS], y_full_sym)
+        y_pred = pipe.predict(X_clf_test)
+
+        metrics = {
+            "cv_accuracy": float(np.mean(fold_accs)),
+            "cv_log_loss": float(np.mean(fold_losses)),
+            "test_accuracy": float(accuracy_score(y_clf_test, y_pred)),
+            "precision_class1": float(precision_score(y_clf_test, y_pred, pos_label=1, zero_division=0)),
+            "recall_class1": float(recall_score(y_clf_test, y_pred, pos_label=1, zero_division=0)),
+            "f1_class1": float(f1_score(y_clf_test, y_pred, pos_label=1, zero_division=0)),
+            "precision_macro": float(precision_score(y_clf_test, y_pred, average="macro", zero_division=0)),
+            "recall_macro": float(recall_score(y_clf_test, y_pred, average="macro", zero_division=0)),
+            "f1_macro": float(f1_score(y_clf_test, y_pred, average="macro", zero_division=0)),
+        }
+        clf_results[name] = metrics
+        clf_pipelines[name] = pipe
+        print(
+            f"  {name:26s} | CV Acc: {metrics['cv_accuracy']:.4f} (loss {metrics['cv_log_loss']:.4f}) | "
+            f"Test Acc: {metrics['test_accuracy']:.4f} | Class1 P/R/F1: "
+            f"{metrics['precision_class1']:.4f}/{metrics['recall_class1']:.4f}/{metrics['f1_class1']:.4f} | "
+            f"Macro F1: {metrics['f1_macro']:.4f}"
+        )
+
+    best_clf_name = max(clf_results, key=lambda k: (clf_results[k]["cv_accuracy"], -clf_results[k]["cv_log_loss"]))
+    winner_pipeline = clf_pipelines[best_clf_name]
+    y_best_pred = winner_pipeline.predict(X_clf_test)
+    print(f"\nSelected Winner Classifier (by 2008-2022 CV): {best_clf_name}")
+    print(classification_report(y_clf_test, y_best_pred, target_names=["Team 2 wins (0)", "Team 1 wins (1)"], digits=4))
+
+    # Baselines on held-out 2023-2024
+    majority_class = int((train_df["winner"] == train_df["team1"]).astype(int).mode()[0])
+    y_maj = np.full(len(y_clf_test), majority_class)
+    y_wr = (test_df["team1_win_ratio"] >= test_df["team2_win_ratio"]).astype(int)
+
+    clf_baselines = {
+        "majority_class": {
+            "accuracy": float(accuracy_score(y_clf_test, y_maj)),
+            "precision_class1": float(precision_score(y_clf_test, y_maj, pos_label=1, zero_division=0)),
+            "recall_class1": float(recall_score(y_clf_test, y_maj, pos_label=1, zero_division=0)),
+            "f1_class1": float(f1_score(y_clf_test, y_maj, pos_label=1, zero_division=0)),
+            "f1_macro": float(f1_score(y_clf_test, y_maj, average="macro", zero_division=0)),
+        },
+        "higher_prior_win_ratio": {
+            "accuracy": float(accuracy_score(y_clf_test, y_wr)),
+            "precision_class1": float(precision_score(y_clf_test, y_wr, pos_label=1, zero_division=0)),
+            "recall_class1": float(recall_score(y_clf_test, y_wr, pos_label=1, zero_division=0)),
+            "f1_class1": float(f1_score(y_clf_test, y_wr, pos_label=1, zero_division=0)),
+            "f1_macro": float(f1_score(y_clf_test, y_wr, average="macro", zero_division=0)),
+        },
+    }
+    print("Simple Baselines on 2023-2024 Test Set:")
+    for bname, bm in clf_baselines.items():
+        print(
+            f"  {bname:24s} | Acc: {bm['accuracy']:.4f} | "
+            f"Class1 P/R/F1: {bm['precision_class1']:.4f}/{bm['recall_class1']:.4f}/{bm['f1_class1']:.4f} | "
+            f"Macro F1: {bm['f1_macro']:.4f}"
+        )
+
+    # Top features
+    top_reg_features = extract_feature_importances(best_pipeline, top_n=10)
+    top_clf_features = extract_feature_importances(winner_pipeline, top_n=10)
+    print("\nTop 5 Winner Classifier features:", top_clf_features[:5])
+    print("Top 5 Target Runs Regressor features:", top_reg_features[:5])
+
+    # Save artifacts
+    joblib.dump(best_pipeline, MODEL_BP_PATH)
+    joblib.dump(winner_pipeline, MODEL_WP_PATH)
+
+    summary = {
+        "split": {
+            "type": "time_ordered",
+            "train_seasons": "2008-2022",
+            "test_seasons": "2023-2024",
+            "train_matches": int(len(train_df)),
+            "test_matches": int(len(test_df)),
+        },
+        "regression": {
+            "target": "target_runs",
+            "margin_head_status": "dropped_mixed_runs_wickets",
+            "best_model": best_reg_name,
+            "models": reg_results,
+            "baseline_train_mean": {
+                "train_mean": float(y_reg_train.mean()),
+                "test_r2": baseline_target_r2,
+                "test_mae": baseline_target_mae,
+            },
+            "top_features": top_reg_features[:5],
+        },
+        "classification": {
+            "target": "winner_is_team1",
+            "best_model": best_clf_name,
+            "models": clf_results,
+            "baselines": clf_baselines,
+            "top_features": top_clf_features[:5],
+        },
+    }
+    MODEL_RESULTS_PATH.write_text(json.dumps(summary, indent=2), encoding="utf-8")
+    print(f"\nSaved {MODEL_BP_PATH.name}, {MODEL_WP_PATH.name}, and {MODEL_RESULTS_PATH.name}")
+
+    # Example predictions using up-to-date causal context
+    ctx = compute_inference_context(raw_df)
+    example_matches = [
+        build_match_row(
+            "Mumbai Indians", "Chennai Super Kings", "Wankhede Stadium",
+            city="Mumbai", match_type="League", season=2024, month=4,
+            toss_winner="Mumbai Indians", toss_decision="bat", context=ctx,
+        ),
+        build_match_row(
+            "Royal Challengers Bengaluru", "Kolkata Knight Riders", "M Chinnaswamy Stadium",
+            city="Bengaluru", match_type="League", season=2024, month=4,
+            toss_winner="Kolkata Knight Riders", toss_decision="field", context=ctx,
+        ),
+        build_match_row(
+            "Delhi Capitals", "Rajasthan Royals", "Arun Jaitley Stadium",
+            city="Delhi", match_type="Playoff", season=2024, month=5,
+            toss_winner="Delhi Capitals", toss_decision="bat", context=ctx,
+        ),
+    ]
+    print("\nExample predictions:")
+    for i, m in enumerate(example_matches, 1):
+        pred = predict_match_outcome(best_pipeline, winner_pipeline, m)
+        print(f"Match {i}: {m['team1']} vs {m['team2']} at {m['venue']} -> {pred['formatted_prediction']}")
+
+
+if __name__ == "__main__":
+    main()

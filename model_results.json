@@ -1,0 +1,159 @@
+{
+  "split": {
+    "type": "time_ordered",
+    "train_seasons": "2008-2022",
+    "test_seasons": "2023-2024",
+    "train_matches": 932,
+    "test_matches": 144
+  },
+  "regression": {
+    "target": "target_runs",
+    "margin_head_status": "dropped_mixed_runs_wickets",
+    "best_model": "Ridge",
+    "models": {
+      "Ridge": {
+        "cv_r2": -0.092790123334541,
+        "cv_mae": 25.55238139678599,
+        "test_r2": -0.10287315643195072,
+        "test_mae": 28.04110230208374,
+        "test_mse": 1317.4551698421108
+      },
+      "XGBoost": {
+        "cv_r2": -0.2443549944258286,
+        "cv_mae": 27.331089959913687,
+        "test_r2": -0.363956020080181,
+        "test_mae": 31.778463045756023,
+        "test_mse": 1629.3359754130345
+      },
+      "RandomForest": {
+        "cv_r2": -0.13476321661756258,
+        "cv_mae": 26.002839021061483,
+        "test_r2": -0.5249639493368383,
+        "test_mae": 33.91557793045524,
+        "test_mse": 1821.6706310782565
+      },
+      "GradientBoosting": {
+        "cv_r2": -0.2508774235520296,
+        "cv_mae": 27.516137262286822,
+        "test_r2": -0.3914795447890538,
+        "test_mae": 32.33887747940274,
+        "test_mse": 1662.2146520845154
+      }
+    },
+    "baseline_train_mean": {
+      "train_mean": 162.52682403433477,
+      "test_r2": -0.4991101435989722,
+      "test_mae": 33.61666964711493
+    },
+    "top_features": [
+      {
+        "feature": "season",
+        "importance": 4.602493021371587
+      },
+      {
+        "feature": "bat_first_team_Chennai Super Kings",
+        "importance": 2.8790966062016534
+      },
+      {
+        "feature": "bowl_first_team_Punjab Kings",
+        "importance": 2.8655794150422937
+      },
+      {
+        "feature": "bowl_first_team_Rising Pune Supergiant",
+        "importance": 2.5425567767360446
+      },
+      {
+        "feature": "bowl_first_team_Kolkata Knight Riders",
+        "importance": 2.4913690813999345
+      }
+    ]
+  },
+  "classification": {
+    "target": "winner_is_team1",
+    "best_model": "GradientBoostingClassifier",
+    "models": {
+      "GradientBoostingClassifier": {
+        "cv_accuracy": 0.5380645161290323,
+        "cv_log_loss": 0.6922360480030111,
+        "test_accuracy": 0.5416666666666666,
+        "precision_class1": 0.5671641791044776,
+        "recall_class1": 0.5066666666666667,
+        "f1_class1": 0.5352112676056338,
+        "precision_macro": 0.5433223492924986,
+        "recall_macro": 0.5431884057971015,
+        "f1_macro": 0.5415782365425429
+      },
+      "XGBClassifier": {
+        "cv_accuracy": 0.5380645161290323,
+        "cv_log_loss": 0.6961773055987932,
+        "test_accuracy": 0.5347222222222222,
+        "precision_class1": 0.5606060606060606,
+        "recall_class1": 0.49333333333333335,
+        "f1_class1": 0.524822695035461,
+        "precision_macro": 0.5367132867132867,
+        "recall_macro": 0.5365217391304348,
+        "f1_macro": 0.5345201910551455
+      },
+      "RandomForestClassifier": {
+        "cv_accuracy": 0.5316129032258065,
+        "cv_log_loss": 0.6894055806206058,
+        "test_accuracy": 0.5555555555555556,
+        "precision_class1": 0.5714285714285714,
+        "recall_class1": 0.5866666666666667,
+        "f1_class1": 0.5789473684210527,
+        "precision_macro": 0.5543710021321961,
+        "recall_macro": 0.5542028985507246,
+        "f1_macro": 0.5541795665634675
+      },
+      "LogisticRegression": {
+        "cv_accuracy": 0.5238709677419355,
+        "cv_log_loss": 0.6919848522537552,
+        "test_accuracy": 0.5694444444444444,
+        "precision_class1": 0.5970149253731343,
+        "recall_class1": 0.5333333333333333,
+        "f1_class1": 0.5633802816901409,
+        "precision_macro": 0.5712347354138398,
+        "recall_macro": 0.5710144927536231,
+        "f1_macro": 0.5693613737217827
+      }
+    },
+    "baselines": {
+      "majority_class": {
+        "accuracy": 0.5208333333333334,
+        "precision_class1": 0.5208333333333334,
+        "recall_class1": 1.0,
+        "f1_class1": 0.684931506849315,
+        "f1_macro": 0.3424657534246575
+      },
+      "higher_prior_win_ratio": {
+        "accuracy": 0.5763888888888888,
+        "precision_class1": 0.6029411764705882,
+        "recall_class1": 0.5466666666666666,
+        "f1_class1": 0.5734265734265734,
+        "f1_macro": 0.5763684591270799
+      }
+    },
+    "top_features": [
+      {
+        "feature": "win_ratio_diff",
+        "importance": 0.22052181642952878
+      },
+      {
+        "feature": "team1_win_ratio",
+        "importance": 0.09385504781259699
+      },
+      {
+        "feature": "team1_is_home",
+        "importance": 0.08241470093888972
+      },
+      {
+        "feature": "team2_is_home",
+        "importance": 0.07930136415015929
+      },
+      {
+        "feature": "team2_win_ratio",
+        "importance": 0.07804393735788351
+      }
+    ]
+  }
+}
