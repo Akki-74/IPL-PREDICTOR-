@@ -1,58 +1,65 @@
-import streamlit as st
+from pathlib import Path
+import sys
+
+ROOT_DIR = Path(__file__).resolve().parent.parent
+if str(ROOT_DIR) not in sys.path:
+    sys.path.insert(0, str(ROOT_DIR))
+
 import joblib
 import pandas as pd
+import streamlit as st
+
+from ipl_utils import (
+    DEFAULT_CSV_PATH,
+    MODEL_BP_PATH,
+    MODEL_WP_PATH,
+    build_match_row,
+    canonicalize_dataframe,
+    compute_inference_context,
+    predict_target_runs,
+)
 
 st.set_page_config(page_title="IPL Predictor", layout="centered")
 
-# Load models
-best_pipeline = joblib.load("best_pipeline.joblib")
-winner_pipeline = joblib.load("winner_pipeline.joblib")
+best_pipeline = joblib.load(MODEL_BP_PATH)
+winner_pipeline = joblib.load(MODEL_WP_PATH)
+raw_df = canonicalize_dataframe(pd.read_csv(DEFAULT_CSV_PATH)) if DEFAULT_CSV_PATH.exists() else None
+ctx = compute_inference_context(raw_df)
 
-st.title("🏏 IPL Match Predictor")
+st.title("IPL Match Predictor")
 
 team1 = st.text_input("Team 1", "Mumbai Indians")
 team2 = st.text_input("Team 2", "Chennai Super Kings")
 venue = st.text_input("Venue", "Wankhede Stadium")
 city = st.text_input("City", "Mumbai")
+toss_winner = st.selectbox("Toss Winner", [team1, team2] if team1 != team2 else [team1])
 toss_decision = st.selectbox("Toss Decision", ["bat", "field"])
 
 if st.button("Predict"):
-    match = {
-        "city": city,
-        "match_type": "League",
-        "team1": team1,
-        "team2": team2,
-        "toss_winner": team1,
-        "toss_decision": toss_decision,
-        "venue": venue,
-        "season": 2024,
-        "year": 2024,
-        "month": 4,
-        "team1_win_ratio": 0,
-        "team2_win_ratio": 0,
-        "team1_is_home": 1 if team1.lower().split()[0] in venue.lower() else 0,
-        "team2_is_home": 1 if team2.lower().split()[0] in venue.lower() else 0,
-        "toss_advantage": 0
-    }
-
-    df = pd.DataFrame([match])
-    pred = best_pipeline.predict(df)[0]
-    proba = winner_pipeline.predict_proba(df)[0]
-    winner_flag = winner_pipeline.predict(df)[0]
-    
-    predicted_winner = team1 if winner_flag == 1 else team2
-
-    st.subheader("Predicted Target Score")
-    st.write(f"**{int(pred[0])} runs**")
-
-    st.subheader("Predicted Result")
-    margin = abs(int(pred[1]))
-    if toss_decision == "bat":
-        st.write(f"**{predicted_winner}** predicted to win by **{margin} runs**")
+    if team1.strip() == team2.strip():
+        st.error("Team 1 and Team 2 must be different.")
     else:
-        wk = min(max(margin, 1), 10)
-        st.write(f"**{predicted_winner}** predicted to win by **{wk} wickets** (~{wk*6} balls left)")
+        match = build_match_row(
+            team1,
+            team2,
+            venue,
+            city=city,
+            toss_winner=toss_winner,
+            toss_decision=toss_decision,
+            context=ctx,
+        )
+        df = pd.DataFrame([match])
+        pred_target = float(predict_target_runs(best_pipeline, df)[0])
+        proba = winner_pipeline.predict_proba(df)[0]
+        winner_flag = int(winner_pipeline.predict(df)[0])
+        predicted_winner = match["team1"] if winner_flag == 1 else match["team2"]
 
-    st.subheader("Win Probability")
-    st.write(f"{team1}: **{proba[1]*100:.1f}%**")
-    st.write(f"{team2}: **{proba[0]*100:.1f}%**")
+        st.subheader("Predicted Target Score")
+        st.write(f"**{int(round(pred_target))} runs**")
+
+        st.subheader("Predicted Winner")
+        st.write(f"**{predicted_winner}**")
+
+        st.subheader("Win Probability")
+        st.write(f"{match['team1']}: **{proba[1]*100:.1f}%**")
+        st.write(f"{match['team2']}: **{proba[0]*100:.1f}%**")
